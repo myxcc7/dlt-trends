@@ -209,6 +209,21 @@ main{padding:14px 0 40px}
 .an-back{font-size:11.5px;color:var(--muted);background:#f7f8fc;border-radius:10px;padding:8px 10px;margin-top:12px;line-height:1.6}
 .an-back b{color:var(--text)}
 
+/* ---------- backtest ---------- */
+.bt-stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.bt-stat{background:#f7f8fc;border-radius:12px;padding:9px 10px}
+.bt-stat b{display:block;font-size:16px;font-weight:800;color:var(--text);font-variant-numeric:tabular-nums}
+.bt-stat span{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+.bt-tiers{font-size:11.5px;color:var(--muted);line-height:1.65;margin-top:10px}
+.bt-tiers b{color:var(--text)}
+.bt-list{margin-top:10px;max-height:300px;overflow-y:auto;border:1px solid var(--line);border-radius:12px;padding:2px 10px;background:#fff}
+.bt-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid #f1f3f8;font-size:11.5px}
+.bt-row:last-child{border-bottom:none}
+.bt-issue{font-weight:700;color:#3a4358;font-variant-numeric:tabular-nums;flex:none}
+.bt-nums{flex:1;min-width:0;color:#4b5563;font-variant-numeric:tabular-nums;letter-spacing:.2px;white-space:nowrap}
+.bt-tag{flex:none;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:#f1f3f8;color:#8a93a6}
+.bt-tag.win{background:#fef2f2;color:#dc2626}
+
 /* ---------- toast & footer ---------- */
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);background:rgba(20,26,41,.92);color:#fff;font-size:13px;padding:9px 16px;border-radius:999px;opacity:0;pointer-events:none;transition:all .2s ease;z-index:50;white-space:nowrap}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
@@ -289,6 +304,23 @@ footer{text-align:center;font-size:11px;color:#9aa2b1;padding:0 14px 26px;line-h
         <button class="btn ghost" id="btnSimAgain" type="button">换一批</button>
       </div>
       <p class="hint">由模型模拟生成，不是均匀随机：每注按模型输出的号码概率加权无放回抽取前区 5 个、后区 2 个号码，先生成 120 注候选，再按模型的和值、奇偶、大小、连号结构分布加权重采样出 5 注。点任意一注可复制。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="kicker">回测</div>
+          <h3>机选五注 · 往期 50 期模拟</h3>
+        </div>
+        <div class="pill" id="simBtTag">最近 50 期</div>
+      </div>
+      <div id="simBtSummary"></div>
+      <div class="actions" style="margin-top:12px">
+        <button class="btn primary" id="btnBtRun" type="button">模拟往期 50 期</button>
+        <button class="btn ghost" id="btnBtMc" type="button">多轮模拟估概率</button>
+      </div>
+      <div id="simBtDetail"></div>
+      <p class="hint">用与上方「机选五注」相同的模型模拟方法，对最近 50 期逐期生成 5 注（共 250 注）并与实际开奖对照：每注 2 元、50 期投入 500 元，三至九等奖按固定奖金估算，一、二等奖为浮动奖金未计入。使用的是当前模型概率分布，非严格样本外回测，仅供娱乐参考。</p>
     </div>
 
     <div class="card">
@@ -632,9 +664,9 @@ const DATA = {"draws":[["07001","2007-05-30",22,24,29,31,35,4,11],["07002","2007
 
   function simKey(t) { return t.front.join(',') + '|' + t.back.join(','); }
 
-  function simulateBatch() {
-    var prev = {};
-    state.simTickets.forEach(function (t) { prev[simKey(t)] = 1; });
+  // 模型模拟生成 5 注（prev 为需要避开的上一批号码 key 表）
+  function modelTickets(prev) {
+    prev = prev || {};
     var cands = [], seen = {}, guard = 0;
     while (cands.length < 120 && guard < 600) {
       guard++;
@@ -666,7 +698,13 @@ const DATA = {"draws":[["07001","2007-05-30",22,24,29,31,35,4,11],["07002","2007
       });
     }
     chosen.sort(function (a, b) { return b.w - a.w; });
-    state.simTickets = chosen;
+    return chosen;
+  }
+
+  function simulateBatch() {
+    var prev = {};
+    state.simTickets.forEach(function (t) { prev[simKey(t)] = 1; });
+    state.simTickets = modelTickets(prev);
     state.simBatch++;
     renderSim(true);
   }
@@ -692,6 +730,172 @@ const DATA = {"draws":[["07001","2007-05-30",22,24,29,31,35,4,11],["07002","2007
       list.classList.add('pop');
     }
     $('#simCounter').textContent = '第 ' + state.simBatch + ' 批';
+  }
+
+  /* ================= 往期 50 期模拟回测 ================= */
+  var PRIZE_TIERS = [
+    { id: '1', name: '一等奖', cond: '5+2', prize: null },
+    { id: '2', name: '二等奖', cond: '5+1', prize: null },
+    { id: '3', name: '三等奖', cond: '5+0', prize: 10000 },
+    { id: '4', name: '四等奖', cond: '4+2', prize: 3000 },
+    { id: '5', name: '五等奖', cond: '4+1', prize: 300 },
+    { id: '6', name: '六等奖', cond: '3+2', prize: 200 },
+    { id: '7', name: '七等奖', cond: '4+0', prize: 100 },
+    { id: '8', name: '八等奖', cond: '3+1 / 2+2', prize: 15 },
+    { id: '9', name: '九等奖', cond: '3+0 / 1+2 / 2+1 / 0+2', prize: 5 }
+  ];
+
+  function tierById(id) {
+    for (var i = 0; i < PRIZE_TIERS.length; i++) if (PRIZE_TIERS[i].id === id) return PRIZE_TIERS[i];
+    return null;
+  }
+
+  function tierOf(a, b) {
+    if (a === 5 && b === 2) return '1';
+    if (a === 5 && b === 1) return '2';
+    if (a === 5) return '3';
+    if (a === 4 && b === 2) return '4';
+    if (a === 4 && b === 1) return '5';
+    if (a === 3 && b === 2) return '6';
+    if (a === 4) return '7';
+    if ((a === 3 && b === 1) || (a === 2 && b === 2)) return '8';
+    if (a === 3 || (a === 1 && b === 2) || (a === 2 && b === 1) || (a === 0 && b === 2)) return '9';
+    return null;
+  }
+
+  function comb(n, k) {
+    if (k < 0 || k > n) return 0;
+    var r = 1;
+    for (var i = 1; i <= k; i++) r = r * (n - k + i) / i;
+    return Math.round(r);
+  }
+
+  // 理论中奖概率（35 选 5 + 12 选 2 的均匀随机单注）
+  var THEORY = (function () {
+    var total = comb(35, 5) * comb(12, 2);
+    var byTier = {}, anyP = 0, fixedEv = 0;
+    for (var k = 0; k <= 5; k++) {
+      for (var j = 0; j <= 2; j++) {
+        var ti = tierOf(k, j);
+        if (!ti) continue;
+        var p = comb(5, k) * comb(30, 5 - k) * comb(2, j) * comb(10, 2 - j) / total;
+        byTier[ti] = (byTier[ti] || 0) + p;
+        anyP += p;
+        var tt = tierById(ti);
+        if (tt && tt.prize) fixedEv += p * tt.prize;
+      }
+    }
+    return { total: total, byTier: byTier, anyP: anyP, fixedEv: fixedEv };
+  })();
+
+  function hitsOf(t, d) {
+    var a = 0, b = 0;
+    t.front.forEach(function (n) { if (d.f.indexOf(n) >= 0) a++; });
+    t.back.forEach(function (n) { if (d.b.indexOf(n) >= 0) b++; });
+    return { a: a, b: b };
+  }
+
+  // 单轮：最近 50 期，每期用模型模拟机选 5 注，对照实际开奖
+  function backtestOnce() {
+    var recent = draws.slice(-50).reverse();
+    var tierCount = {}, rows = [], winPeriods = 0, winTickets = 0, prize = 0;
+    recent.forEach(function (d) {
+      var ts = modelTickets(null);
+      var hits = {};
+      ts.forEach(function (t) {
+        var h = hitsOf(t, d);
+        var ti = tierOf(h.a, h.b);
+        if (!ti) return;
+        hits[ti] = (hits[ti] || 0) + 1;
+        tierCount[ti] = (tierCount[ti] || 0) + 1;
+        winTickets++;
+        var tt = tierById(ti);
+        if (tt && tt.prize) prize += tt.prize;
+      });
+      if (Object.keys(hits).length) winPeriods++;
+      rows.push({ d: d, hits: hits });
+    });
+    return { rows: rows, tierCount: tierCount, winPeriods: winPeriods, winTickets: winTickets, prize: prize };
+  }
+
+  function renderBacktestSingle(r) {
+    var pct = (r.winTickets / 250 * 100).toFixed(1);
+    var html = '<div class="bt-stats">' +
+      '<div class="bt-stat"><b>' + r.winTickets + ' / 250</b><span>中奖注数（' + pct + '%）</span></div>' +
+      '<div class="bt-stat"><b>' + r.winPeriods + ' / 50</b><span>至少中 1 注的期数</span></div>' +
+      '<div class="bt-stat"><b>500 元</b><span>投入（50 期 × 5 注 × 2 元）</span></div>' +
+      '<div class="bt-stat"><b>' + r.prize + ' 元</b><span>固定奖金估算（不含浮动奖）</span></div>' +
+      '</div>';
+    var parts = [];
+    PRIZE_TIERS.forEach(function (t) {
+      var c = r.tierCount[t.id] || 0;
+      if (c > 0) parts.push(t.name + ' ×' + c + '（' + (t.prize ? t.prize + ' 元/注' : '浮动') + '）');
+    });
+    html += '<div class="bt-tiers"><b>本轮命中：</b>' + (parts.length ? parts.join('、') : '未中奖') +
+      '。理论参考：单注中奖概率 ' + (THEORY.anyP * 100).toFixed(2) + '%（约 1/' + Math.round(1 / THEORY.anyP) +
+      '），250 注期望中奖 ' + (250 * THEORY.anyP).toFixed(1) + ' 注，固定奖金期望 ' + THEORY.fixedEv.toFixed(2) + ' 元/注。</div>';
+    var list = '';
+    r.rows.forEach(function (row) {
+      var d = row.d;
+      var keys = Object.keys(row.hits);
+      var tag = keys.length
+        ? keys.map(function (k) { return tierById(k).name + ' ×' + row.hits[k]; }).join('、')
+        : '未中';
+      list += '<div class="bt-row"><span class="bt-issue">' + d.issue + '</span>' +
+        '<span class="bt-nums">' + d.f.map(pad2).join(' ') + ' + ' + d.b.map(pad2).join(' ') + '</span>' +
+        '<span class="bt-tag' + (keys.length ? ' win' : '') + '">' + tag + '</span></div>';
+    });
+    $('#simBtSummary').innerHTML = html;
+    $('#simBtDetail').innerHTML = '<div class="bt-list">' + list + '</div>';
+  }
+
+  // 多轮：重复 rounds 轮，估计中奖概率与平均回收
+  function backtestMonteCarlo(rounds) {
+    var wins = 0, prize = 0, winPeriods = 0, tierSum = {}, totalTickets = rounds * 250;
+    for (var r = 0; r < rounds; r++) {
+      for (var di = 0; di < 50; di++) {
+        var d = draws[draws.length - 50 + di];
+        var ts = modelTickets(null);
+        var anyWin = false;
+        for (var k = 0; k < ts.length; k++) {
+          var h = hitsOf(ts[k], d);
+          var ti = tierOf(h.a, h.b);
+          if (!ti) continue;
+          wins++;
+          anyWin = true;
+          tierSum[ti] = (tierSum[ti] || 0) + 1;
+          var tt = tierById(ti);
+          if (tt && tt.prize) prize += tt.prize;
+        }
+        if (anyWin) winPeriods++;
+      }
+    }
+    return { rounds: rounds, totalTickets: totalTickets, wins: wins, prize: prize, winPeriods: winPeriods, tierSum: tierSum };
+  }
+
+  function renderBacktestMc(m) {
+    var perTicket = m.wins / m.totalTickets;
+    var perPeriod = m.winPeriods / (m.rounds * 50);
+    var avgWins = m.wins / m.rounds;
+    var avgPrize = m.prize / m.rounds;
+    var avgPeriods = m.winPeriods / m.rounds;
+    var theoPeriod = 1 - Math.pow(1 - THEORY.anyP, 5);
+    var html = '<div class="bt-stats">' +
+      '<div class="bt-stat"><b>' + (perTicket * 100).toFixed(2) + '%</b><span>每注中奖率（理论 ' + (THEORY.anyP * 100).toFixed(2) + '%）</span></div>' +
+      '<div class="bt-stat"><b>' + (perPeriod * 100).toFixed(1) + '%</b><span>每期至少中 1 注（理论 ' + (theoPeriod * 100).toFixed(1) + '%）</span></div>' +
+      '<div class="bt-stat"><b>' + avgWins.toFixed(1) + ' 注</b><span>平均每轮中奖注数（250 注）</span></div>' +
+      '<div class="bt-stat"><b>' + Math.round(avgPrize) + ' 元</b><span>平均每轮固定奖金（投入 500 元）</span></div>' +
+      '</div>';
+    var parts = [];
+    PRIZE_TIERS.forEach(function (t) {
+      var c = (m.tierSum[t.id] || 0) / m.rounds;
+      if (c >= 0.005) parts.push(t.name + ' ' + (c >= 10 ? c.toFixed(1) : c.toFixed(2)) + ' 注');
+    });
+    html += '<div class="bt-tiers"><b>' + m.rounds + ' 轮 × 50 期 × 5 注 = ' + m.totalTickets.toLocaleString() + ' 注。</b>' +
+      '平均每轮有 ' + avgPeriods.toFixed(1) + ' 期 / 50 期中奖；固定奖金回收率 ' + (avgPrize / 500 * 100).toFixed(1) + '%。' +
+      '平均每轮各奖级：' + parts.join('、') + '。一、二等奖为浮动奖金，未计入估算。</div>';
+    $('#simBtSummary').innerHTML = html;
+    $('#simBtDetail').innerHTML = '<p class="hint" style="margin-top:10px">多轮模拟只展示统计结果；点「模拟往期 50 期」可查看某一轮的逐期明细。</p>';
   }
 
   /* ================= 自填号码分析 ================= */
@@ -1123,6 +1327,25 @@ const DATA = {"draws":[["07001","2007-05-30",22,24,29,31,35,4,11],["07002","2007
       renderPrediction(true);
     });
 
+    $('#btnBtRun').addEventListener('click', function () {
+      renderBacktestSingle(backtestOnce());
+      toast('已模拟最近 50 期');
+    });
+
+    $('#btnBtMc').addEventListener('click', function () {
+      var btn = this;
+      if (btn.disabled) return;
+      btn.disabled = true;
+      var old = btn.textContent;
+      btn.textContent = '计算中…';
+      setTimeout(function () {
+        renderBacktestMc(backtestMonteCarlo(50));
+        btn.disabled = false;
+        btn.textContent = old;
+        toast('已完成 50 轮模拟');
+      }, 30);
+    });
+
     $('#pickFront').addEventListener('click', function (e) { togglePick(e, 'front', 5); });
     $('#pickBack').addEventListener('click', function (e) { togglePick(e, 'back', 2); });
     $('#btnPickClear').addEventListener('click', function () {
@@ -1168,6 +1391,7 @@ const DATA = {"draws":[["07001","2007-05-30",22,24,29,31,35,4,11],["07002","2007
   renderProbBars('#probBack', DATA.numbers_back, false, 2 / 12, 6);
   renderBacktest();
   simulateBatch();
+  renderBacktestSingle(backtestOnce());
   renderPickGrids();
   renderPick();
   renderTrendAll();
